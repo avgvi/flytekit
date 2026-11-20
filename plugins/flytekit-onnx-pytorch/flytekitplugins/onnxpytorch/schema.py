@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Type, Union
 
@@ -70,6 +71,11 @@ def extract_config(t: Type[PyTorch2ONNX]) -> Tuple[Type[PyTorch2ONNX], PyTorch2O
 
 def to_onnx(ctx, model, config):
     local_path = ctx.file_access.get_random_local_path()
+
+    # The ONNX literal is a single blob, so the weights must stay inside the model file. Since torch 2.9 the
+    # default dynamo exporter writes them to a separate "<file>.data" file, which would not be uploaded.
+    if "external_data" in inspect.signature(torch.onnx.export).parameters:
+        config.setdefault("external_data", False)
 
     torch.onnx.export(
         model,

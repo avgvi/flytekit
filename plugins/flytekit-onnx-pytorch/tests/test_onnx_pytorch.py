@@ -1,8 +1,10 @@
 # Some standard imports
 from pathlib import Path
+from typing import List
 
 import numpy as np
 import onnxruntime
+import pytest
 import requests
 import torch.nn.init as init
 import torch.onnx
@@ -128,3 +130,26 @@ def test_onnx_pytorch():
         return onnx_predict(model_file=model)
 
     print(wf())
+
+
+def test_onnx_pytorch_weights_stay_in_the_model_file():
+    # The weight is 64 x 2 float32 values (512 bytes), above the 256-byte size from which torch's dynamo
+    # exporter would move it to a separate "<file>.data" file that is not uploaded with the model.
+    @task
+    def train() -> Annotated[PyTorch2ONNX, PyTorch2ONNXConfig(args=torch.ones(1, 64), input_names=["input"])]:
+        model = nn.Linear(64, 2)
+        with torch.no_grad():
+            model.weight.fill_(0.5)
+            model.bias.fill_(0.1)
+        return PyTorch2ONNX(model=model)
+
+    @task
+    def predict(model_file: ONNXFile) -> List[float]:
+        session = onnxruntime.InferenceSession(model_file.download())
+        return session.run(None, {"input": np.ones((1, 64), dtype=np.float32)})[0][0].tolist()
+
+    @workflow
+    def wf() -> List[float]:
+        return predict(model_file=train())
+
+    assert wf() == pytest.approx([32.1, 32.1])
